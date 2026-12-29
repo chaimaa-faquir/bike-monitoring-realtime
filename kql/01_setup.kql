@@ -1,0 +1,36 @@
+// ============================================================================
+// 01 - Mise en place : table propre, transformation automatique, vue matérialisée
+// À exécuter commande par commande. bikes_raw est créée par l'Eventstream.
+// ============================================================================
+
+// 1. Table propre (horodatage + indicateurs de capacité)
+.create table bikes (Timestamp: datetime, BikepointID: string, Street: string, Neighbourhood: string, Latitude: real, Longitude: real, No_Bikes: long, No_Empty_Docks: long, Capacity: long, Occupancy_Pct: real)
+
+// 2. Fonction de transformation : la source n'a pas d'horodatage, on prend l'heure d'ingestion
+.create-or-alter function with (docstring = "Adds ingestion timestamp and capacity metrics to raw bike events", folder = "transform")
+fn_bikes_transform() {
+    bikes_raw
+    | extend Timestamp = ingestion_time()
+    | extend Capacity = No_Bikes + No_Empty_Docks
+    | extend Occupancy_Pct = iff(Capacity > 0, round(100.0 * No_Bikes / Capacity, 1), real(null))
+    | project Timestamp, BikepointID, Street, Neighbourhood, Latitude, Longitude, No_Bikes, No_Empty_Docks, Capacity, Occupancy_Pct
+}
+
+// 3. Update policy : chaque lot ingéré dans bikes_raw est transformé et écrit dans bikes
+.alter table bikes policy update
+@'[{"IsEnabled": true, "Source": "bikes_raw", "Query": "fn_bikes_transform()", "IsTransactional": false, "PropagateIngestionProperties": true}]'
+
+// 4. Reprise des événements arrivés avant l'update policy, sans créer de doublons
+.append bikes <|
+    fn_bikes_transform()
+    | where Timestamp < toscalar(bikes | summarize min(Timestamp))
+
+// 5. Contrôle : autant de lignes brutes que de lignes propres
+print raw = toscalar(bikes_raw | count), clean = toscalar(bikes | count)
+
+// 6. Vue matérialisée : dernier relevé de chaque station (alimente le tableau de bord)
+.create materialized-view with (backfill=true, docString="Latest reading per station", folder="views") mv_station_latest on table bikes
+{
+    bikes
+    | summarize arg_max(Timestamp, *) by BikepointID
+}

@@ -1,0 +1,40 @@
+// ============================================================================
+// 02 - Analyse
+// Capacity > 0 : exclut les relevés sans vélo ni place libre (station hors service)
+// ============================================================================
+
+// Stations les plus souvent vides
+bikes
+| where Capacity > 0
+| summarize Readings = count(), EmptyReadings = countif(No_Bikes == 0) by BikepointID, Street, Neighbourhood
+| extend EmptyPct = round(100.0 * EmptyReadings / Readings, 1)
+| where EmptyReadings > 0
+| top 10 by EmptyPct desc
+
+// Stations les plus souvent pleines
+bikes
+| where Capacity > 0
+| summarize
+    FullPct      = round(100.0 * countif(No_Empty_Docks == 0) / count(), 1),
+    AvgOccupancy = round(avg(Occupancy_Pct), 1)
+    by Street, Neighbourhood
+| where FullPct > 0
+| sort by FullPct desc
+
+// Occupation moyenne par quartier : où manque-t-il des vélos, où manque-t-il des places ?
+bikes
+| where Capacity > 0
+| summarize
+    Stations     = dcount(BikepointID),
+    AvgOccupancy = round(avg(Occupancy_Pct), 1),
+    EmptyPct     = round(100.0 * countif(No_Bikes == 0) / count(), 1),
+    FullPct      = round(100.0 * countif(No_Empty_Docks == 0) / count(), 1)
+    by Neighbourhood
+| sort by AvgOccupancy asc
+
+// Occupation sur la dernière heure, 5 quartiers
+bikes
+| where Timestamp > ago(1h)
+| where Neighbourhood in ("Battersea", "Mile End", "Old Ford", "Bankside", "Victoria")
+| summarize AvgOccupancy = round(avg(Occupancy_Pct), 1) by bin(Timestamp, 2m), Neighbourhood
+| render timechart

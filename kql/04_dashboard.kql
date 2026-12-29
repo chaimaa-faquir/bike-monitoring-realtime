@@ -1,0 +1,46 @@
+// ============================================================================
+// 04 - Requêtes du Real-Time Dashboard rtd_bike_monitoring
+// Paramètres : _startTime / _endTime (période), _neighbourhood (quartiers, choix multiple)
+// ============================================================================
+
+// Paramètre _neighbourhood : liste des quartiers
+mv_station_latest
+| distinct Neighbourhood
+| sort by Neighbourhood asc
+
+// Tuile « Network right now » : 5 indicateurs, une ligne par indicateur (Multi stat)
+mv_station_latest
+| where isempty(['_neighbourhood']) or Neighbourhood in (['_neighbourhood'])
+| summarize
+    Stations = count(),
+    Bikes    = sum(No_Bikes),
+    Empty    = countif(No_Bikes == 0 and Capacity > 0),
+    Full     = countif(No_Empty_Docks == 0 and Capacity > 0),
+    AvgOcc   = round(avg(Occupancy_Pct), 1)
+| project Pairs = pack_array(
+    bag_pack("Metric", "Stations",        "Value", todouble(Stations)),
+    bag_pack("Metric", "Bikes available", "Value", todouble(Bikes)),
+    bag_pack("Metric", "Empty stations",  "Value", todouble(Empty)),
+    bag_pack("Metric", "Full stations",   "Value", todouble(Full)),
+    bag_pack("Metric", "Avg occupancy %", "Value", todouble(AvgOcc)))
+| mv-expand Pairs
+| project Metric = tostring(Pairs.Metric), Value = todouble(Pairs.Value)
+
+// Tuile « Stations right now » : carte
+mv_station_latest
+| where isempty(['_neighbourhood']) or Neighbourhood in (['_neighbourhood'])
+| project Street, Neighbourhood, Latitude, Longitude, No_Bikes, Occupancy_Pct
+
+// Tuile « Occupancy % over time » : 5 quartiers par défaut, sinon les quartiers choisis
+let _defaults = dynamic(["Battersea", "Mile End", "Old Ford", "Bankside", "Victoria"]);
+bikes
+| where Timestamp between (_startTime .. _endTime)
+| where (isempty(['_neighbourhood']) and Neighbourhood in (_defaults)) or Neighbourhood in (['_neighbourhood'])
+| summarize AvgOccupancy = round(avg(Occupancy_Pct), 1) by bin(Timestamp, 2m), Neighbourhood
+
+// Tuile « Stations to refill (<= 2 bikes left) » : lignes rouges quand il ne reste aucun vélo
+mv_station_latest
+| where isempty(['_neighbourhood']) or Neighbourhood in (['_neighbourhood'])
+| where Capacity > 0 and No_Bikes <= 2
+| project Street, Neighbourhood, ['Bikes left'] = No_Bikes, ['Free docks'] = No_Empty_Docks, ['Occupancy %'] = Occupancy_Pct, ['Last update'] = Timestamp
+| sort by ['Bikes left'] asc, ['Occupancy %'] asc

@@ -1,0 +1,29 @@
+// ============================================================================
+// 03 - Contrôles de qualité des données
+// ============================================================================
+
+// Volume et période couverte ; les tables brute et propre doivent avoir le même nombre de lignes
+bikes
+| summarize
+    Rows     = count(),
+    Stations = dcount(BikepointID),
+    First    = min(Timestamp),
+    Last     = max(Timestamp),
+    RawRows  = toscalar(bikes_raw | count)
+
+// Stations sans vélo ni place libre : probablement hors service
+bikes
+| summarize Readings = count(), NoCapacity = countif(Capacity == 0) by Street, Neighbourhood
+| where NoCapacity > 0
+| extend NoCapacityPct = round(100.0 * NoCapacity / Readings, 1)
+| sort by NoCapacityPct desc
+
+// Le flux d'exemple se répète-t-il ? Recherche d'une période (en minutes) dans chaque quartier.
+// Résultat : 72 minutes partout, score supérieur à 0,99 => le même échantillon est rejoué en boucle.
+bikes
+| where Timestamp > ago(12h)
+| make-series AvgBikes = avg(No_Bikes) default = 0.0
+    on Timestamp from bin(ago(12h), 1m) to bin(now(), 1m) step 1m
+    by Neighbourhood
+| extend (Periods, Scores) = series_periods_detect(AvgBikes, 5.0, 400.0, 1)
+| project Neighbourhood, PeriodMinutes = todouble(Periods[0]), Score = round(todouble(Scores[0]), 3)
